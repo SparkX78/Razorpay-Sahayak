@@ -70,6 +70,37 @@ class RecoveryAction(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class AIRecoveryDecision(Base):
+    __tablename__ = "ai_recovery_decisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    payment_id: Mapped[str] = mapped_column(String(128), index=True)
+    action_id: Mapped[str] = mapped_column(ForeignKey("recovery_actions.id"), unique=True)
+    model_name: Mapped[str] = mapped_column(String(128))
+    recommended_action: Mapped[str] = mapped_column(String(48))
+    recovery_probability: Mapped[Decimal] = mapped_column(Numeric(5, 4))
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4))
+    expected_recovery_value: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    priority: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text)
+    customer_message: Mapped[str] = mapped_column(Text)
+    recommended_delay_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    guardrail_decision: Mapped[str] = mapped_column(String(32))
+    guardrail_reason: Mapped[str] = mapped_column(Text)
+    decision_source: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RecoveryOutcome(Base):
+    __tablename__ = "recovery_outcomes"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    payment_id: Mapped[str] = mapped_column(String(128), index=True)
+    action_id: Mapped[str] = mapped_column(ForeignKey("recovery_actions.id"))
+    outcome: Mapped[str] = mapped_column(String(32), default="pending")
+    recovered_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class WebhookEvent(Base):
     __tablename__ = "webhook_events"
     __table_args__ = (UniqueConstraint("event_id", name="uq_webhook_events_event_id"),)

@@ -1,6 +1,6 @@
 # Razorpay Sahayak
 
-Razorpay Sahayak is a FastAPI portfolio project showing a real Razorpay Test Mode lifecycle: server-side Order creation, Test Checkout, a signed `payment.failed` webhook, idempotency, and deterministic recovery actions.
+Razorpay Sahayak is a Test Mode FastAPI portfolio project for recovering failed payments. It combines Razorpay events with a Groq LLM that produces validated recovery recommendations; deterministic guardrails control what can be actioned.
 
 ## Implemented flow
 
@@ -11,6 +11,8 @@ Razorpay Sahayak is a FastAPI portfolio project showing a real Razorpay Test Mod
 - Validates webhook HMAC-SHA256 against the raw request body.
 - Uses `X-Razorpay-Event-Id` with a unique database constraint; duplicates get 2xx and create no duplicate action.
 - Persists failures/actions: technical errors schedule bounded retries, expired payment details need customer action, and fraud/security errors are blocked from automatic retry.
+- The AI receives sanitized payment/failure/recovery history context, returns structured JSON, estimates recovery probability and expected value, and generates a concise customer message.
+- If Groq is unavailable, a visible `fallback_policy` decision is persisted; it is never presented as AI output.
 - Records a retry request without attempting any unapproved charge.
 
 ## VS Code setup
@@ -40,6 +42,7 @@ uvicorn app.main:app --reload
 ```
 
 Open `http://127.0.0.1:8000/docs` or `http://127.0.0.1:8000/demo/checkout.html`.
+The visual AI demo is at `http://127.0.0.1:8000/demo/ai-dashboard.html`.
 
 ## Test Mode webhook
 
@@ -58,6 +61,9 @@ Open `http://127.0.0.1:8000/docs` or `http://127.0.0.1:8000/demo/checkout.html`.
 | `GET /payments/{payment_id}/recovery` | Shows recovery actions for one payment. |
 | `GET /recovery/actions` | Lists recovery actions. |
 | `POST /recovery/{action_id}/retry` | Records an eligible manual retry request. |
+| `GET /payments/{payment_id}/ai-recovery` | Shows the structured AI/fallback decision. |
+| `GET /ai/recovery/metrics` | Returns observed and expected revenue-recovery metrics. |
+| `POST /recovery/{action_id}/outcome` | Records a real outcome; it never fabricates revenue. |
 | `GET /health` | Liveness check. |
 
 ## Tests
@@ -81,4 +87,3 @@ git push -u origin main
 ## Production boundary
 
 Before production, add migrations, encrypted PII, consent/opt-out controls, a durable queue, audit monitoring, rate limits, and compliance review. Never request CVVs, OTPs, UPI PINs, or passwords in recovery interactions.
-

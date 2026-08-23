@@ -53,6 +53,20 @@ def test_duplicate_event_id_is_idempotent():
     assert response.json()["status"] == "duplicate"
 
 
+def test_ai_recovery_endpoint_exposes_explicit_fallback_when_groq_is_unavailable():
+    payment_id = f"pay_test_{uuid4().hex}"
+    payload = {"event": "payment.failed", "payload": {"payment": {"entity": {"id": payment_id, "amount": 1000, "error_code": "NETWORK_ERROR"}}}}
+    raw = json.dumps(payload).encode()
+    with TestClient(app) as client:
+        accepted = client.post("/webhooks/razorpay", content=raw, headers=signed_headers(raw))
+        response = client.get(f"/payments/{payment_id}/ai-recovery")
+        metrics = client.get("/ai/recovery/metrics")
+    assert accepted.status_code == 202
+    assert response.status_code == 200
+    assert response.json()["decision_source"] == "fallback_policy"
+    assert metrics.status_code == 200
+
+
 @pytest.mark.parametrize(
     ("notes_present", "notes", "expected_name"),
     [(True, [], None), (True, {}, None), (True, None, None), (False, None, None), (True, {"customer_name": "Rohan"}, "Rohan")],

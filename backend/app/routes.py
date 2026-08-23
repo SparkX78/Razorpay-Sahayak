@@ -3,13 +3,14 @@ import hmac
 import json
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import RecoveryAction, WebhookEvent, utcnow
+from app.models import AIRecoveryDecision, PaymentFailure, RecoveryAction, RecoveryOutcome, Subscription, WebhookEvent, utcnow
 from app.schemas.payments import OrderCreate, OrderResponse
 from app.services.razorpay import RazorpayConfigurationError, RazorpayProviderError, create_order
 from app.services.recovery import process_failure
@@ -30,6 +31,21 @@ def action_view(action: RecoveryAction) -> dict:
     return {"id": action.id, "payment_id": action.payment_id, "action_type": action.action_type,
             "reason": action.reason, "attempt_number": action.attempt_number, "status": action.status,
             "scheduled_at": action.scheduled_at, "executed_at": action.executed_at, "last_error": action.last_error}
+
+
+def ai_view(decision: AIRecoveryDecision) -> dict:
+    return {"payment_id": decision.payment_id, "recommended_action": decision.recommended_action,
+            "recovery_probability": float(decision.recovery_probability), "confidence": float(decision.confidence),
+            "expected_recovery_value": float(decision.expected_recovery_value), "priority": decision.priority,
+            "reason": decision.reason, "customer_message": decision.customer_message,
+            "recommended_delay_seconds": decision.recommended_delay_seconds, "guardrail_decision": decision.guardrail_decision,
+            "guardrail_reason": decision.guardrail_reason, "decision_source": decision.decision_source,
+            "model_name": decision.model_name, "created_at": decision.created_at}
+
+
+class OutcomeRequest(BaseModel):
+    outcome: str = Field(pattern="^(recovered|not_recovered|customer_completed|retry_failed|expired|blocked|unknown|pending)$")
+    recovered_amount: float | None = Field(default=None, ge=0)
 
 
 @router.post("/payments/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
@@ -85,6 +101,14 @@ def payment_recovery(payment_id: str, db: Session = Depends(get_db)):
     return {"payment_id": payment_id, "actions": [action_view(action) for action in actions]}
 
 
+@router.get("/payments/{payment_id}/ai-recovery")
+def ai_payment_recovery(payment_id: str, db: Session = Depends(get_db)):
+    decision = db.scalars(select(AIRecoveryDecision).where(AIRecoveryDecision.payment_id == payment_id).order_by(AIRecoveryDecision.created_at.desc())).first()
+    if decision is None:
+        raise HTTPException(status_code=404, detail="No AI recovery decision found for this payment")
+    return ai_view(decision)
+
+
 @router.get("/recovery/actions")
 def list_recovery_actions(status_filter: str | None = None, db: Session = Depends(get_db)):
     statement = select(RecoveryAction).order_by(RecoveryAction.scheduled_at.desc())
@@ -105,6 +129,37 @@ def request_retry(action_id: str, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(action)
     return action_view(action)
+
+
+@router.post("/recovery/{action_id}/outcome")
+def record_outcome(action_id: str, request_data: OutcomeRequest, db: Session = Depends(get_db)):
+    action = db.get(RecoveryAction, action_id)
+    if action is None:
+        raise HTTPException(status_code=404, detail="Recovery action not found")
+    outcome = RecoveryOutcome(payment_id=action.payment_id, action_id=action.id, outcome=request_data.outcome,
+                              recovered_amount=request_data.recovered_amount, resolved_at=utcnow() if request_data.outcome not in {"pending", "unknown"} else None)
+    db.add(outcome)
+    db.commit()
+    return {"id": outcome.id, "payment_id": outcome.payment_id, "outcome": outcome.outcome, "recovered_amount": outcome.recovered_amount}
+
+
+@router.get("/ai/recovery/metrics")
+def ai_recovery_metrics(db: Session = Depends(get_db)):
+    decisions = db.scalars(select(AIRecoveryDecision)).all()
+    failures = db.execute(select(PaymentFailure, Subscription).join(Subscription, PaymentFailure.subscription_id == Subscription.id)).all()
+    outcomes = db.scalars(select(RecoveryOutcome)).all()
+    recovered = [item for item in outcomes if item.outcome in {"recovered", "customer_completed"}]
+    failed_value = sum(float(subscription.amount) for _, subscription in failures)
+    recovered_value = sum(float(item.recovered_amount or 0) for item in recovered)
+    return {"total_failed_payments": len(failures), "ai_analyzed_payments": sum(d.decision_source == "ai" for d in decisions),
+            "ai_fallback_decisions": sum(d.decision_source == "fallback_policy" for d in decisions),
+            "retry_recommendations": sum(d.recommended_action == "retry" for d in decisions),
+            "customer_action_recommendations": sum(d.recommended_action in {"customer_action", "alternative_payment_method"} for d in decisions),
+            "blocked_recommendations": sum(d.recommended_action == "do_not_retry" for d in decisions),
+            "manual_review_decisions": sum(d.guardrail_decision == "manual_review" for d in decisions),
+            "total_failed_payment_value": failed_value, "expected_recoverable_revenue": sum(float(d.expected_recovery_value) for d in decisions),
+            "recovered_revenue": recovered_value, "recovery_rate": (len(recovered) / len(failures)) if failures else None,
+            "revenue_recovery_rate": (recovered_value / failed_value) if failed_value else None, "pending_outcomes": sum(o.outcome in {"pending", "unknown"} for o in outcomes)}
 
 
 @router.get("/health")
