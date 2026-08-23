@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Razorpay Sahayak — Test Checkout</title><script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<style>body{font:16px system-ui;max-width:620px;margin:4rem auto;padding:0 1rem}input,button{padding:.7rem;margin:.3rem 0;width:100%;box-sizing:border-box}button{background:#1d4ed8;color:white;border:0;border-radius:6px}small{color:#b45309}</style></head>
+<body><h1>Test Mode Checkout</h1><p><small>Development only. Use Razorpay Test Mode credentials; do not enter real payment details.</small></p>
+<form id="checkout-form"><label>Amount (INR)<input id="amount" type="number" min="1" step="0.01" value="10.00" required></label><button>Create order and open checkout</button></form><pre id="result"></pre>
+<script>
+const result=document.querySelector('#result');
+document.querySelector('#checkout-form').addEventListener('submit',async(event)=>{event.preventDefault();result.textContent='Creating Test Mode order…';
+ try {const response=await fetch('/payments/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount_inr:document.querySelector('#amount').value,receipt:'demo-'+Date.now()})});
+ const order=await response.json();if(!response.ok)throw new Error(order.detail||'Order creation failed');
+ new Razorpay({key:order.key_id,amount:order.amount,currency:order.currency,name:'Razorpay Sahayak Demo',description:'Test Mode payment',order_id:order.order_id,handler:r=>result.textContent='Payment completed: '+r.razorpay_payment_id,modal:{ondismiss:()=>result.textContent='Checkout closed'}}).open();
+ }catch(error){result.textContent='Error: '+error.message}});
+</script></body></html>
